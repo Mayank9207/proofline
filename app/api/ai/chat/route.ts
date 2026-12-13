@@ -18,6 +18,33 @@ let turnCounter = 0;
 
 const error = (status: number, message: string) => Response.json({ error: { message } }, { status });
 
+// Per-client cap on provider calls, so a leaked demo password can't drain the key. One chat
+// message can take several calls (each tool round is a new request), hence the generous limit.
+// Fixed one-minute window held in this process's memory: right for one instance; several
+// instances would need a shared store (Redis, or a SQLite row updated atomically).
+const RATE_LIMIT = 30;
+const RATE_WINDOW_MS = 60_000;
+const windows = new Map<string, { start: number; count: number }>();
+
+function clientKey(request: Request): string {
+  return request.headers.get('x-forwarded-for')?.split(',')[0].trim() || request.headers.get('x-real-ip') || 'local';
+}
+
+/** Seconds to wait if this client is over the limit, else 0 (and the call is counted). */
+function retryAfter(key: string, now = Date.now()): number {
+  const w = windows.get(key);
+  if (!w || now - w.start >= RATE_WINDOW_MS) {
+    windows.set(key, { start: now, count: 1 });
+    if (windows.size > 10_000) {
+      for (const [k, v] of windows) if (now - v.start >= RATE_WINDOW_MS) windows.delete(k);
+    }
+    return 0;
+  }
+  if (w.count >= RATE_LIMIT) return Math.ceil((w.start + RATE_WINDOW_MS - now) / 1000);
+  w.count++;
+  return 0;
+}
+
 /** Wait `ms`, or reject as soon as `signal` aborts (Stop or timeout). */
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -27,6 +54,14 @@ const sleep = (ms: number, signal: AbortSignal) =>
   });
 
 export async function POST(request: Request) {
+  const wait = retryAfter(clientKey(request));
+  if (wait > 0) {
+    return Response.json(
+      { error: { message: `Too many AI requests. Try again in ${wait} s.` } },
+      { status: 429, headers: { 'Retry-After': String(wait) } },
+    );
+  }
+
   const target = chatTarget();
   if (!target) return error(503, 'The AI assistant is not configured: set GEMINI_API_KEY in .env.local.');
 

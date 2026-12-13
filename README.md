@@ -33,6 +33,12 @@ PayPal can only call a public URL, so register one for your Sandbox app (Apps & 
 
 Copy the Webhook ID PayPal shows into `PAYPAL_WEBHOOK_ID` and restart. Every event's signature is verified with PayPal before anything is stored or applied, and each event id is stored once, so retries are harmless. Test payments with a Sandbox personal (buyer) account from the same developer dashboard.
 
+### Demo access
+
+Proofline serves one seller, so it has no user accounts. [`proxy.ts`](proxy.ts) puts a shared demo password (HTTP Basic auth, `DEMO_USER` / `DEMO_PASSWORD`) in front of every page and API. Left open, because each brings its own proof: the PayPal webhook (signature verified with PayPal), the cron endpoint (`CRON_SECRET`), buyer delivery links (capability tokens, stored only as hashes), PayPal's checkout return, and `/api/health`. In production a missing `DEMO_PASSWORD` makes the gated routes answer 503; in development an unset password turns the gate off.
+
+This is an access gate for a demo, not multi-tenant authorization. Serving several sellers would need real sign-in (for example Log in with PayPal), a seller id on every row, and every query scoped to the signed-in seller.
+
 ### Deploy on Render
 
 [`render.yaml`](render.yaml) is a Render Blueprint: **New, Blueprint, select this repo**, fill in the secrets, deploy. It attaches a persistent disk at `/var/data` and sets `PROOFLINE_DATA_DIR` to it. The disk matters: without one, Render's filesystem is wiped on every deploy and the database goes with it. Persistent disks require a paid instance type. After the first deploy:
@@ -78,7 +84,7 @@ A separate name is needed because Next.js prefers variables already in the envir
 
 The key never reaches the browser. Studio's adapter ([`openai-adapter.ts`](app/dashboard/studio/openai-adapter.ts), copied from the AG Studio docs) runs client-side and posts to this app's own [`/api/ai/responses`](app/api/ai/responses/route.ts), which adds the key, only allows the configured models, caps output tokens, and streams OpenAI's reply back.
 
-In production `.env.local` isn't deployed: set the variable in your host's environment (e.g. Vercel project settings, `docker run --env-file`, or a secrets manager), as with the PayPal credentials. The route has no auth or rate limiting, so don't deploy it publicly with a real key without adding one.
+In production `.env.local` isn't deployed: set the variable in your host's environment (e.g. Vercel project settings, `docker run --env-file`, or a secrets manager), as with the PayPal credentials. The route is behind the demo password (below) and allows 30 requests per minute per client, counted in memory, so it suits a single instance.
 
 ## How it works
 

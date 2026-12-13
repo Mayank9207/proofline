@@ -11,7 +11,7 @@ services:
     plan: starter
     buildCommand: npm ci && npm run build
     startCommand: npm run start
-    healthCheckPath: /api/projects
+    healthCheckPath: /api/health
     disk:
       name: proofline-data
       mountPath: /var/data
@@ -39,4 +39,10 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
+        sync: false
+      # Shared demo password for the seller's pages and APIs (proxy.ts). Required in production:
+      # without it every gated route answers 503. DEMO_USER defaults to "demo".
+      - key: DEMO_PASSWORD
+        sync: false
+      - key: DEMO_USER
         sync: false
